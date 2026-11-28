@@ -1,0 +1,11 @@
+{
+  "name": "主舞台",
+  "mics": [
+    {"mic_id": "m1", "name": "主舞台主持", "main_frequency": 920, "backup_candidates": [30920, 40920]},
+    {"mic_id": "m2", "name": "主舞台歌手", "main_frequency": 5400, "backup_candidates": [35400, 45400]},
+    {"mic_id": "m3", "name": "主舞台嘉宾", "main_frequency": 6310, "backup_candidates": [36310, 46310]}
+  ],
+  "interferences": [
+    {"interference_id": "stage-a-rf", "name": "主舞台射频干扰", "occupied_frequencies": [920]}
+  ]
+}

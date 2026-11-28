@@ -329,3 +329,188 @@ class PathRegistrationIn(BaseModel):
             "backup_frequency", "frequency", "installed_backup", "backup"
         )
     )
+
+
+class RehearsalStageIn(BaseModel):
+    """One stage taking part in a dress-rehearsal plan."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    stage_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "stage_id", "id", "stage", "舞台ID", "舞台编号", "舞台"
+        ),
+        description="舞台的稳定 ID；省略时按位置生成 s1..s5。",
+    )
+    name: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "name", "stage_name", "label", "名称", "舞台名"
+        ),
+    )
+    version: Optional[int] = Field(
+        default=None,
+        ge=1,
+        validation_alias=AliasChoices(
+            "version", "effective_version", "config_version", "版本", "版本号"
+        ),
+        description="该舞台使用的配频版本号；省略时使用当前生效版本。",
+    )
+    scenario: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "scenario",
+            "interference",
+            "interference_id",
+            "situation",
+            "情形",
+            "干扰情形",
+        ),
+        description=(
+            "干扰情形 ID；省略或填 normal/main/平时时使用主频，"
+            "否则用该情形下的发射频点。"
+        ),
+    )
+
+    @field_validator("stage_id", "scenario", mode="before")
+    @classmethod
+    def normalise_optional_text(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+
+class RehearsalRoundStageIn(BaseModel):
+    """A stage as it appeared in an already-passed round."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    stage_id: str = Field(
+        validation_alias=AliasChoices(
+            "stage_id", "id", "stage", "舞台ID", "舞台编号", "舞台"
+        )
+    )
+    version: Optional[int] = Field(
+        default=None,
+        ge=1,
+        validation_alias=AliasChoices(
+            "version", "effective_version", "版本", "版本号"
+        ),
+    )
+    scenario: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "scenario", "interference", "interference_id", "情形", "干扰情形"
+        ),
+    )
+
+    @field_validator("stage_id", mode="before")
+    @classmethod
+    def stringify_stage_id(cls, value: Any) -> Any:
+        return str(value).strip()
+
+    @field_validator("scenario", mode="before")
+    @classmethod
+    def normalise_scenario(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+
+class RehearsalRoundIn(BaseModel):
+    """An already-passed round used to mark pairs as tested."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    stage_ids: list[str] = Field(
+        min_length=2,
+        validation_alias=AliasChoices(
+            "stage_ids", "stage_id_list", "round_stage_ids", "舞台列表"
+        ),
+        description="该轮同开的舞台 ID 列表。",
+    )
+    stages: Optional[list[RehearsalRoundStageIn]] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "stages", "stage_details", "details", "舞台详情"
+        ),
+        description=(
+            "可选：各舞台当时的版本和情形。给出后会核对麦号与发射频点"
+            "是否与本次一致；一致才计为已试。"
+        ),
+    )
+
+    @field_validator("stage_ids", mode="before")
+    @classmethod
+    def stringify_stage_ids(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+
+class RehearsalIn(BaseModel):
+    """Request body for the dress-rehearsal planning endpoint."""
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+        extra="ignore",
+        json_schema_extra={
+            "example": {
+                "name": "开场联排",
+                "stages": [
+                    {
+                        "stage_id": "s1",
+                        "name": "主舞台",
+                        "version": 3,
+                        "scenario": "wifi-a",
+                    },
+                    {
+                        "stage_id": "s2",
+                        "name": "副舞台",
+                        "version": 4,
+                    },
+                    {
+                        "stage_id": "s3",
+                        "name": "侧舞台",
+                    },
+                ],
+                "completed_rounds": [
+                    {
+                        "stage_ids": ["s1", "s2"],
+                        "stages": [
+                            {"stage_id": "s1", "version": 3, "scenario": "wifi-a"},
+                            {"stage_id": "s2", "version": 4},
+                        ],
+                    }
+                ],
+            }
+        },
+    )
+
+    name: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("name", "title", "名称", "联排名"),
+    )
+    stages: list[RehearsalStageIn] = Field(
+        min_length=2,
+        max_length=5,
+        validation_alias=AliasChoices(
+            "stages", "stage_list", "venues", "舞台", "舞台列表"
+        ),
+        description="2～5 个舞台。",
+    )
+    completed_rounds: list[RehearsalRoundIn] = Field(
+        default_factory=list,
+        max_length=100,
+        validation_alias=AliasChoices(
+            "completed_rounds",
+            "passed_rounds",
+            "done_rounds",
+            "已通过轮次",
+            "已完成轮次",
+        ),
+        description="可选：已通过的轮次及其各舞台当时的版本和情形。",
+    )

@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import storage
+from .rehearsal_service import plan_rehearsal_request
 from .schemas import (
     ConfigurationIn,
     InterferenceIn,
@@ -19,6 +20,7 @@ from .schemas import (
     PathRegistrationIn,
     RegistrationIn,
     RegistrationItem,
+    RehearsalIn,
 )
 
 InterferencePayload = Union[InterferenceUpdate, list[InterferenceIn]]
@@ -76,7 +78,9 @@ def create_app(database_path: str | None = None) -> FastAPI:
             "1. `POST /api/configuration` 试配并保存整套设置；\n"
             "2. `POST /api/registrations` 登记已写入麦里的备频；\n"
             "3. `PUT /api/interferences` 修改干扰清单；\n"
-            "4. `GET /api/table` 查询同一生效版本的设置与切换表。"
+            "4. `GET /api/table` 查询同一生效版本的设置与切换表；\n"
+            "5. `POST /api/rehearsals/plan` 提交 2～5 个舞台的联排，"
+            "计算补齐舞台对所需的最少开麦轮次。"
         ),
     )
     app.state.database_path = db_path
@@ -432,6 +436,32 @@ def create_app(database_path: str | None = None) -> FastAPI:
         return {
             "versions": storage.list_versions(db(request), limit=safe_limit)
         }
+
+    @app.post(
+        "/api/rehearsals/plan",
+        tags=["联排"],
+        summary="按 2～5 个舞台计算补齐舞台对所需的最少开麦轮次",
+        operation_id="post_rehearsal_plan",
+        response_description=(
+            "返回待补试舞台对；可同开时给出最少轮次及每轮舞台，"
+            "不可同开时给出冲突舞台和麦号。"
+        ),
+    )
+    @app.post(
+        "/api/rehearsal",
+        tags=["联排"],
+        include_in_schema=False,
+    )
+    @app.api_route(
+        "/api/rehearsals",
+        methods=["POST"],
+        tags=["联排"],
+        include_in_schema=False,
+    )
+    def plan_rehearsal_endpoint(
+        payload: RehearsalIn, request: Request
+    ) -> dict[str, Any]:
+        return plan_rehearsal_request(db(request), payload)
 
     return app
 

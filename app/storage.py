@@ -445,20 +445,45 @@ def get_current_table(db_path: str) -> Optional[dict[str, Any]]:
         version = _meta_get(conn, "current_version")
         if version is None:
             return None
-        row = conn.execute(
-            "SELECT * FROM versions WHERE version=?", (int(version),)
-        ).fetchone()
-        if row is None:
-            return None
-        configuration = json.loads(row["config_json"])
-        result = json.loads(row["result_json"])
-        return {
-            "effective_version": row["version"],
-            "effective_at": row["created_at"],
-            "trigger": row["trigger_name"],
-            "configuration": configuration,
-            **result,
-        }
+        return _read_version(conn, int(version))
+    finally:
+        conn.close()
+
+
+def _read_version(
+    conn: sqlite3.Connection, version: int
+) -> Optional[dict[str, Any]]:
+    row = conn.execute(
+        "SELECT * FROM versions WHERE version=?", (version,)
+    ).fetchone()
+    if row is None:
+        return None
+    configuration = json.loads(row["config_json"])
+    result = json.loads(row["result_json"])
+    return {
+        "effective_version": row["version"],
+        "effective_at": row["created_at"],
+        "trigger": row["trigger_name"],
+        "configuration": configuration,
+        **result,
+    }
+
+
+def get_version_record(db_path: str, version: int) -> Optional[dict[str, Any]]:
+    """Read one stored version snapshot, or ``None`` when it does not exist."""
+
+    conn = connect(db_path)
+    try:
+        return _read_version(conn, int(version))
+    finally:
+        conn.close()
+
+
+def current_version_number(db_path: str) -> Optional[int]:
+    conn = connect(db_path)
+    try:
+        value = _meta_get(conn, "current_version")
+        return None if value is None else int(value)
     finally:
         conn.close()
 

@@ -1,0 +1,30 @@
+{
+  "name": "开场联排",
+  "stages": [
+    {
+      "stage_id": "sA",
+      "name": "主舞台",
+      "version": 1,
+      "scenario": "stage-a-rf"
+    },
+    {
+      "stage_id": "sB",
+      "name": "副舞台",
+      "version": 2
+    },
+    {
+      "stage_id": "sC",
+      "name": "侧舞台",
+      "version": 3
+    }
+  ],
+  "completed_rounds": [
+    {
+      "stage_ids": ["sA", "sB"],
+      "stages": [
+        {"stage_id": "sA", "version": 1, "scenario": "stage-a-rf"},
+        {"stage_id": "sB", "version": 2}
+      ]
+    }
+  ]
+}

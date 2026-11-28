@@ -1,0 +1,9 @@
+{
+  "name": "副舞台",
+  "mics": [
+    {"mic_id": "m1", "name": "副舞台主持", "main_frequency": 7980, "backup_candidates": [37980, 47980]},
+    {"mic_id": "m2", "name": "副舞台歌手", "main_frequency": 8390, "backup_candidates": [38390, 48390]},
+    {"mic_id": "m3", "name": "副舞台嘉宾", "main_frequency": 8710, "backup_candidates": [38710, 48710]}
+  ],
+  "interferences": []
+}

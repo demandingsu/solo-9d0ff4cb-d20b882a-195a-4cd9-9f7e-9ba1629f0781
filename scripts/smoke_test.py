@@ -8,7 +8,9 @@ Default base URL is http://127.0.0.1:8000, matching Docker Compose.
 The script intentionally exercises:
   * several interference scenarios sharing one selected backup;
   * simultaneous backup registration and interference-list modification;
-  * the current table's one-version snapshot.
+  * the current table's one-version snapshot;
+  * multi-stage dress-rehearsal planning, including re-testing after a
+    frequency change and cross-stage 2a-b detection.
 """
 
 from __future__ import annotations
@@ -134,12 +136,213 @@ def main() -> int:
         if row["interference_id"].startswith("concurrent-"):
             assert row["switches"][0]["to_frequency"] == 30
 
+    rehearsal_report = run_rehearsal_smoke()
+
     print("SMOKE TEST PASSED")
     print(f"base_url={BASE_URL}")
     print(f"effective_version={table['effective_version']}")
     print("shared backup: m1 -> 30 in both concurrent-a and concurrent-b")
     print("concurrent registration + interference update: both persisted")
+    print(rehearsal_report)
     return 0
+
+
+# Frequencies chosen so that every pair and the triple of the three stages
+# below is free of duplicate frequencies and 2a-b intermodulation.
+REHEARSAL_STAGES = {
+    "sA": {"mains": [920, 5400, 6310], "scenario": "stage-a-rf"},
+    "sB": {"mains": [7980, 8390, 8710], "scenario": None},
+    "sC": {"mains": [9860, 10050, 10570], "scenario": None},
+}
+
+
+def _configure_rehearsal_stage(stage_id: str, mains: list[int], scenario):
+    payload = {
+        "name": f"rehearsal-{stage_id}",
+        "mics": [
+            {
+                "mic_id": f"m{index + 1}",
+                "name": f"{stage_id}-{index + 1}",
+                "main_frequency": frequency,
+                "backup_candidates": [frequency + 30000, frequency + 40000],
+            }
+            for index, frequency in enumerate(mains)
+        ],
+        "interferences": (
+            [
+                {
+                    "interference_id": scenario,
+                    "name": "舞台射频干扰",
+                    "occupied_frequencies": [mains[0]],
+                }
+            ]
+            if scenario
+            else []
+        ),
+    }
+    status, body = request("POST", "/api/configuration", payload=payload)
+    assert status == 200
+    assert body["status"] == "feasible", body
+    return body
+
+
+def run_rehearsal_smoke() -> str:
+    versions = {}
+    set_backups = {}
+    for stage_id, spec in REHEARSAL_STAGES.items():
+        configured = _configure_rehearsal_stage(
+            stage_id, spec["mains"], spec["scenario"]
+        )
+        versions[stage_id] = configured["effective_version"]
+        set_backups[stage_id] = configured["selected_backups"][0][
+            "backup_frequency"
+        ]
+
+    stages = [
+        {
+            "stage_id": stage_id,
+            "name": stage_id,
+            "version": versions[stage_id],
+            "scenario": spec["scenario"],
+        }
+        for stage_id, spec in REHEARSAL_STAGES.items()
+    ]
+    reported_round = {
+        "stage_ids": ["sA", "sB"],
+        "stages": [
+            {
+                "stage_id": "sA",
+                "version": versions["sA"],
+                "scenario": REHEARSAL_STAGES["sA"]["scenario"],
+            },
+            {"stage_id": "sB", "version": versions["sB"]},
+        ],
+    }
+    status, plan = request(
+        "POST",
+        "/api/rehearsals/plan",
+        payload={
+            "name": "smoke-rehearsal",
+            "stages": stages,
+            "completed_rounds": [reported_round],
+        },
+    )
+    assert status == 200
+    assert plan["status"] == "feasible", plan
+    assert [pair["stage_ids"] for pair in plan["tested_pairs"]] == [["sA", "sB"]]
+    assert plan["minimum_additional_rounds"] == 1
+    assert sorted(plan["new_rounds"][0]["stage_ids"]) == ["sA", "sB", "sC"]
+    assert plan["new_rounds"][0]["valid"] is True
+
+    # Scenario iA occupies sA's first main, so the round must use the backup.
+    stage_a_mics = {mic["mic_number"]: mic for mic in plan["stages"][0]["mics"]}
+    assert stage_a_mics[1]["source"] == "backup"
+    assert stage_a_mics[1]["frequency"] == set_backups["sA"]
+    assert stage_a_mics[2]["source"] == "main"
+
+    # Change sB's first frequency: the old round no longer matches, so the
+    # pair must be retested.
+    changed_b = _configure_rehearsal_stage(
+        "sB", [7981, 8390, 8710], None
+    )
+    stages[1] = {
+        "stage_id": "sB",
+        "name": "sB",
+        "version": changed_b["effective_version"],
+    }
+    status, replanned = request(
+        "POST",
+        "/api/rehearsals/plan",
+        payload={
+            "name": "smoke-rehearsal-after-change",
+            "stages": stages,
+            "completed_rounds": [reported_round],
+        },
+    )
+    assert status == 200
+    assert replanned["tested_pairs"] == [], replanned
+    assert replanned["reported_rounds"][0]["frequency_mismatch_pairs"] == [
+        ["sA", "sB"]
+    ]
+    pending = sorted(tuple(pair["stage_ids"]) for pair in replanned["pending_pairs"])
+    assert pending == [("sA", "sB"), ("sA", "sC"), ("sB", "sC")], pending
+
+    # A pair with identical frequencies must be reported as impossible, with
+    # the conflicting stages and mic numbers.
+    duplicate = _configure_rehearsal_stage(
+        "sD", REHEARSAL_STAGES["sA"]["mains"], None
+    )
+    status, conflict = request(
+        "POST",
+        "/api/rehearsals/plan",
+        payload={
+            "stages": [
+                {
+                    "stage_id": "sD",
+                    "name": "sD",
+                    "version": duplicate["effective_version"],
+                },
+                {
+                    "stage_id": "sA",
+                    "name": "sA",
+                    "version": versions["sA"],
+                    "scenario": None,
+                },
+            ]
+        },
+    )
+    assert status == 200
+    assert conflict["status"] == "infeasible", conflict
+    assert conflict["new_rounds"] is None
+    assert {item["stage_id"] for item in conflict["conflict_stages"]} == {
+        "sA",
+        "sD",
+    }
+    conflict_mics = {
+        (item["stage_id"], item["mic_number"]) for item in conflict["conflict_mics"]
+    }
+    assert ("sA", 1) in conflict_mics and ("sD", 1) in conflict_mics
+
+    # Cross-stage 2a-b: 10, 20, 30 are pairwise clean but 2*20-10=30.
+    cross_stages = []
+    for index, frequency in enumerate([10, 20, 30], start=1):
+        status, configured = request(
+            "POST",
+            "/api/configuration",
+            payload={
+                "name": f"cross-{index}",
+                "mics": [
+                    {
+                        "mic_id": "m1",
+                        "main_frequency": frequency,
+                        "backup_candidates": [frequency + 30000],
+                    }
+                ],
+            },
+        )
+        assert status == 200 and configured["status"] == "feasible"
+        cross_stages.append(
+            {
+                "stage_id": f"x{index}",
+                "name": f"x{index}",
+                "version": configured["effective_version"],
+            }
+        )
+    status, cross = request(
+        "POST", "/api/rehearsals/plan", payload={"stages": cross_stages}
+    )
+    assert status == 200
+    assert cross["status"] == "feasible", cross
+    assert cross["minimum_additional_rounds"] == 3, cross
+    assert all(len(item["stage_ids"]) == 2 for item in cross["new_rounds"])
+    assert [len(item["microphones"]) for item in cross["new_rounds"]] == [2, 2, 2]
+
+    return (
+        "rehearsal: 3 stages plan -> 1 round; "
+        "sB frequency change -> sA/sB retest; "
+        "duplicate pair -> infeasible with sA/sD mic refs; "
+        "cross-stage 2a-b triple -> 3 pair rounds"
+    )
 
 
 if __name__ == "__main__":
